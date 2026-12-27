@@ -3,10 +3,27 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+function getCliPort(): number | null {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--port' && args[i + 1]) {
+      const parsed = Number.parseInt(args[i + 1], 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    if (arg.startsWith('--port=')) {
+      const parsed = Number.parseInt(arg.slice('--port='.length), 10);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return null;
+}
+
 const ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
+const cliPort = getCliPort();
 
 export const env = {
-  PORT: Number.parseInt(process.env.PORT || '3000', 10) || 3000,
+  PORT: cliPort || Number.parseInt(process.env.PORT || '3000', 10) || 3000,
   NODE_ENV: process.env.NODE_ENV || 'development',
   IS_PROD: process.env.NODE_ENV === 'production',
   MONGODB_URI: (process.env.MONGODB_URI || '').trim(),

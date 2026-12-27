@@ -29,7 +29,7 @@ function apiCorsMiddleware(req: Request, res: Response, next: NextFunction): voi
   })(req, res, next);
 }
 
-export function createSyncSpaceServer() {
+export function createSyncSpaceServer(options: { dbReady?: Promise<unknown> } = {}) {
   const app = express();
   app.set('trust proxy', 1);
 
@@ -47,7 +47,7 @@ export function createSyncSpaceServer() {
   // Apply CORS strictly to /api routes so static assets (/assets/*) are never blocked
   app.use('/api', apiCorsMiddleware);
 
-  // Lightweight health endpoint (no secrets exposed)
+  // Lightweight health endpoint (always responds immediately; no secrets exposed)
   app.get('/api/health', (_req, res) => {
     const fallbackReason = getDbFallbackReason();
     res.json({
@@ -58,6 +58,14 @@ export function createSyncSpaceServer() {
       environment: env.NODE_ENV,
     });
   });
+
+  // Ensure DB initialization finishes before serving data routes during fast dev startup
+  if (options.dbReady) {
+    const dbReady = options.dbReady;
+    app.use('/api', (_req, _res, next) => {
+      dbReady.then(() => next()).catch(next);
+    });
+  }
 
   app.use('/api/auth', authRouter);
   app.use('/api/users', usersRouter);

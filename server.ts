@@ -13,9 +13,20 @@ const STATIC_ASSET_EXT_RE =
   /\.(css|js|mjs|cjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|json|txt|xml)$/i;
 
 async function bootstrap() {
-  await connectDatabase();
+  // In production, fail fast if MongoDB is unavailable.
+  // In development, start connecting immediately in the background so port 3000 opens fast.
+  const dbReady = connectDatabase();
+  if (env.IS_PROD) {
+    await dbReady;
+  } else {
+    dbReady.catch((err) => {
+      console.error('[SyncSpace DB] Initialization failed:', err);
+    });
+  }
 
-  const { app, httpServer, io, finalizeErrorHandler } = createSyncSpaceServer();
+  const { app, httpServer, io, finalizeErrorHandler } = createSyncSpaceServer({
+    dbReady: env.IS_PROD ? undefined : dbReady,
+  });
 
   // Resolve dist/ relative to server.ts location (safe regardless of process.cwd())
   const distDir = path.resolve(__dirname, 'dist');
