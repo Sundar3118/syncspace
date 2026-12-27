@@ -1,5 +1,5 @@
 import http from 'node:http';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { authRouter } from './routes/auth.ts';
@@ -11,11 +11,29 @@ import { attachSocketServer, isAllowedOrigin } from './socket.ts';
 import { getDbMode, getDbFallbackReason } from './db.ts';
 import { env } from './env.ts';
 
+function apiCorsMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const origin = req.headers.origin;
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+
+  if (!isAllowedOrigin(origin, host)) {
+    res.status(403).json({
+      error: 'Origin not allowed',
+      code: 'CORS_FORBIDDEN',
+    });
+    return;
+  }
+
+  cors({
+    origin: origin ? true : false,
+    credentials: true,
+  })(req, res, next);
+}
+
 export function createSyncSpaceServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Security headers compatible with iframe preview
+  // Security headers compatible with iframe preview & same-origin assets
   app.use(
     helmet({
       contentSecurityPolicy: false,
@@ -24,20 +42,10 @@ export function createSyncSpaceServer() {
     })
   );
 
-  app.use(
-    cors({
-      origin(origin, callback) {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error('Origin not allowed by CORS'));
-        }
-      },
-      credentials: true,
-    })
-  );
-
   app.use(express.json({ limit: '1mb' }));
+
+  // Apply CORS strictly to /api routes so static assets (/assets/*) are never blocked
+  app.use('/api', apiCorsMiddleware);
 
   // Lightweight health endpoint (no secrets exposed)
   app.get('/api/health', (_req, res) => {
@@ -61,10 +69,12 @@ export function createSyncSpaceServer() {
     res.status(404).json({ error: 'API endpoint not found', code: 'NOT_FOUND' });
   });
 
-  app.use(errorMiddleware);
-
   const httpServer = http.createServer(app);
   const io = attachSocketServer(httpServer);
 
-  return { app, httpServer, io };
+  function finalizeErrorHandler(): void {
+    app.use(errorMiddleware);
+  }
+
+  return { app, httpServer, io, finalizeErrorHandler };
 }

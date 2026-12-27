@@ -9,15 +9,20 @@ import { env } from './server/env.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const STATIC_ASSET_EXT_RE =
+  /\.(css|js|mjs|cjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|json|txt|xml)$/i;
+
 async function bootstrap() {
   await connectDatabase();
 
-  const { app, httpServer, io } = createSyncSpaceServer();
+  const { app, httpServer, io, finalizeErrorHandler } = createSyncSpaceServer();
 
-  // Remove the API error handler temporarily? No — static/SPA routes sit before fallback error middleware.
-  // Mount Vite middleware in development, or serve built dist/ in production.
+  // Resolve dist/ relative to server.ts location (safe regardless of process.cwd())
   const distDir = path.resolve(__dirname, 'dist');
-  const useStaticProd = env.IS_PROD || fs.existsSync(path.join(distDir, 'index.html')) && process.env.SERVE_DIST === 'true';
+  const assetsDir = path.join(distDir, 'assets');
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const hasProdBuild = fs.existsSync(indexHtmlPath);
+  const useStaticProd = env.IS_PROD || (hasProdBuild && process.env.SERVE_DIST === 'true');
 
   if (!useStaticProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -27,14 +32,56 @@ async function bootstrap() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
-    app.get(/^(?!\/api\/|\/socket\.io\/).*/, (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    if (!hasProdBuild) {
+      console.error(`[SyncSpace] Production build missing at ${indexHtmlPath}. Run "npm run build" before starting.`);
+    }
+
+    // Serve hashed Vite bundles from dist/assets with proper MIME types and 404 on miss
+    app.use(
+      '/assets',
+      express.static(assetsDir, {
+        fallthrough: true,
+        immutable: true,
+        maxAge: '1y',
+      })
+    );
+    app.use('/assets', (_req, res) => {
+      res.status(404).type('text/plain').send('Asset not found');
+    });
+
+    // Serve remaining static files in dist/ (including dist/src/assets/...)
+    app.use(
+      express.static(distDir, {
+        fallthrough: true,
+        index: false,
+      })
+    );
+
+    // Return 404 (not index.html) for missing static files or /src/assets/* paths
+    app.get(/^(?!\/api(?:\/|$)|\/socket\.io(?:\/|$)).*/, (req, res, next) => {
+      if (req.path.startsWith('/src/assets/') || STATIC_ASSET_EXT_RE.test(req.path)) {
+        res.status(404).type('text/plain').send('Not found');
+        return;
+      }
+      if (!hasProdBuild) {
+        res.status(503).type('text/plain').send('Application build not found');
+        return;
+      }
+      res.sendFile(indexHtmlPath, (err) => {
+        if (err) next(err);
+      });
     });
   }
 
+  // Register centralized error handler strictly after all API, static, and SPA routes
+  finalizeErrorHandler();
+
   httpServer.listen(env.PORT, '0.0.0.0', () => {
-    console.log(`[SyncSpace] Server listening on http://0.0.0.0:${env.PORT} (${env.NODE_ENV})`);
+    console.log(
+      `[SyncSpace] Server listening on http://0.0.0.0:${env.PORT} (${env.NODE_ENV}) | dist: ${
+        useStaticProd ? distDir : 'vite-dev-middleware'
+      }`
+    );
   });
 
   const shutdown = async () => {

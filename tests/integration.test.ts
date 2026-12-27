@@ -39,7 +39,8 @@ async function runTests() {
   }
 
   await connectDatabase();
-  const { httpServer, io } = createSyncSpaceServer();
+  const { httpServer, io, finalizeErrorHandler } = createSyncSpaceServer();
+  finalizeErrorHandler();
 
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
   const address = httpServer.address();

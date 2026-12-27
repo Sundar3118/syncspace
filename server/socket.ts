@@ -32,16 +32,48 @@ interface SocketData {
   userName: string;
 }
 
-export function isAllowedOrigin(origin: string | undefined): boolean {
-  if (!origin) return true; // same-origin / server-to-server / tests
+function normalizeHost(header: string | string[] | undefined): string | null {
+  if (!header) return null;
+  const raw = Array.isArray(header) ? header[0] : header;
+  const first = raw.split(',')[0]?.trim().toLowerCase();
+  return first || null;
+}
+
+export function isAllowedOrigin(
+  origin: string | undefined,
+  requestHostHeader?: string | string[] | undefined
+): boolean {
+  if (!origin) return true; // non-browser / server-to-server / same-origin nav
   try {
     const url = new URL(origin);
+    const originHost = url.host.toLowerCase();
+
+    // Always allow exact same-origin requests (Render, custom domains, proxies)
+    const requestHost = normalizeHost(requestHostHeader);
+    if (requestHost && originHost === requestHost) return true;
+
     if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return true;
-    if (env.APP_URL) {
-      const allowed = new URL(env.APP_URL);
-      if (url.origin === allowed.origin) return true;
-    }
     if (url.hostname.endsWith('.run.app')) return true;
+
+    if (env.APP_URL) {
+      try {
+        const allowed = new URL(env.APP_URL);
+        if (url.origin === allowed.origin) return true;
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+
+    const renderExternalUrl = (process.env.RENDER_EXTERNAL_URL || '').trim();
+    if (renderExternalUrl) {
+      try {
+        const renderUrl = new URL(renderExternalUrl);
+        if (url.origin === renderUrl.origin) return true;
+      } catch {
+        // Ignore malformed RENDER_EXTERNAL_URL
+      }
+    }
+
     return false;
   } catch {
     return false;
@@ -57,14 +89,17 @@ function getSocketErrorMessage(err: unknown): string {
 
 export function attachSocketServer(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
+    allowRequest(req, callback) {
+      const origin = req.headers.origin;
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      if (isAllowedOrigin(origin, host)) {
+        callback(null, true);
+      } else {
+        callback('Origin not allowed', false);
+      }
+    },
     cors: {
-      origin(origin, callback) {
-        if (isAllowedOrigin(origin)) {
-          callback(null, true);
-        } else {
-          callback(new Error('Origin not allowed'));
-        }
-      },
+      origin: true,
       credentials: true,
     },
     transports: ['websocket', 'polling'],
