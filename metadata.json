@@ -1,0 +1,6 @@
+{
+  "name": "SyncSpace",
+  "description": "Real-time team communication workspace with direct messaging, group channels, presence, typing indicators, read receipts, and live notifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
